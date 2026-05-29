@@ -13,7 +13,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101010;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-header{padding:30px 16px;text-align:center;background:linear-gradient(135deg,#3f2a1d,#8b5e34,#d6a85f);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+header{padding:30px 16px;text-align:center;background:linear-gradient(135deg,#3f2a1d,#8b5e34,#d6a85f)}
 header h1{margin:0;font-size:30px}
 header p{margin:8px 0 0;color:#fff3d6;font-weight:700}
 .wrap{max-width:1200px;margin:auto;padding:16px}
@@ -54,7 +54,7 @@ textarea{min-height:210px;font-family:Consolas,monospace}
 <select id="areaMode"></select>
 
 <label>検索</label>
-<input id="keyword" placeholder="例：清瀬 中華 焼肉 生姜焼き Season1">
+<input id="keyword" placeholder="例：池袋 中華 焼肉 Season1">
 
 <div class="btns">
 <button onclick="applySearch()">検索</button>
@@ -68,10 +68,7 @@ textarea{min-height:210px;font-family:Consolas,monospace}
 <div id="resultsBox" class="results"></div>
 
 <div id="dataBox">
-<p class="small">
-CSV形式：<br>
-id,name,area,address,lat,lng,episode,menu,tags
-</p>
+<p class="small">CSV形式：id,name,area,address,lat,lng,episode,menu,tags</p>
 <textarea id="csvInput"></textarea>
 <div class="btns">
 <button onclick="applyCsv()">CSV反映</button>
@@ -89,24 +86,24 @@ id,name,area,address,lat,lng,episode,menu,tags
 </main>
 
 <script>
-const STORAGE_KEY = "kodoku_gourmet_db_v1";
-
-/* Googleスプレッドシートを公開CSVにしたURLをここに入れる */
 const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRSIfh79-dtvsrt_r_kdxRj9MlS8XT7Vgae9vzO-jK2O556QbSChmRWdprLWKUrD7h2Im3n5aVqm4wJ/pub?output=csv";
 
 const MAX_INITIAL_DISPLAY = 150;
 
 const DEFAULT_STORES = [
-{id:"kodoku_001",name:"つちや食堂",area:"清瀬",address:"東京都清瀬市松山1丁目",lat:35.7722,lng:139.5194,episode:"Season1 第1話風",menu:"焼き鳥・定食",tags:["サンプル","食堂","定食","清瀬"]},
-{id:"kodoku_002",name:"中華料理 楊 2号店",area:"池袋",address:"東京都豊島区西池袋3丁目",lat:35.7322,lng:139.7065,episode:"Season1 池袋回風",menu:"汁なし担々麺",tags:["サンプル","中華","担々麺","池袋"]},
-{id:"kodoku_003",name:"キッチン友",area:"白楽",address:"神奈川県横浜市神奈川区六角橋1丁目",lat:35.4892,lng:139.6278,episode:"Season2 白楽回風",menu:"スペシャル友風焼き",tags:["サンプル","洋食","定食","白楽"]}
+{id:"sample_001",name:"CSVが読めない時のサンプル",area:"東京",address:"東京都千代田区丸の内1丁目",lat:35.681236,lng:139.767125,episode:"サンプル",menu:"サンプル料理",tags:["サンプル"]}
 ];
 
-let stores=[],filteredStores=[],map,markers=[];
+let stores=[];
+let filteredStores=[];
+let map;
+let markers=[];
 
 async function init(){
   stores = await loadStores();
+
   map = L.map("map").setView([35.681236,139.767125],11);
+
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{
     maxZoom:19,
     attribution:"&copy; OpenStreetMap contributors"
@@ -123,111 +120,128 @@ async function loadStores(){
   try{
     if(CSV_URL){
       const res = await fetch(CSV_URL);
+
+      if(!res.ok){
+        console.error("CSV取得失敗", res.status);
+        return DEFAULT_STORES;
+      }
+
       const text = await res.text();
+      console.log("取得CSV:", text);
+
       const csvData = parseCsv(text);
-      if(csvData.length) return csvData;
+
+      console.log("変換後データ:", csvData);
+
+      if(csvData.length){
+        return csvData;
+      }
     }
   }catch(e){
-    console.error(e);
+    console.error("CSV読み込みエラー:", e);
   }
+
   return DEFAULT_STORES;
 }
 
-function splitCsvLine(line){
-  const out=[];
-  let cur="";
-  let q=false;
-
-  for(let i=0;i<line.length;i++){
-    const c=line[i];
-
-    if(c === '"' && line[i+1] === '"'){
-      cur += '"';
-      i++;
-      continue;
-    }
-
-    if(c === '"'){
-      q = !q;
-      continue;
-    }
-
-    if(c === "," && !q){
-      out.push(cur);
-      cur="";
-      continue;
-    }
-
-    cur += c;
-  }
-
-  out.push(cur);
-  return out;
-}
-
-function csvEscape(v){
-  v = String(v ?? "");
-  return /[",\n]/.test(v) ? '"' + v.replaceAll('"','""') + '"' : v;
-}
-
 function parseCsv(text){
-  const lines = text.trim().split(/\r?\n/);
-  if(lines.length < 2) return [];
+  text = text.replace(/\r/g,"").trim();
+  if(!text) return [];
 
-  const data=[];
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
 
-  for(let i=1;i<lines.length;i++){
-    const row = splitCsvLine(lines[i]);
-    if(row.length < 6) continue;
+  for(let i=0; i<text.length; i++){
+    const char = text[i];
+    const next = text[i+1];
 
-    data.push({
-      id:row[0],
-      name:row[1],
-      area:row[2],
-      address:row[3],
-      lat:Number(row[4]),
-      lng:Number(row[5]),
-      episode:row[6] || "",
-      menu:row[7] || "",
-      tags:(row[8] || "").split("|").filter(Boolean)
-    });
+    if(char === '"' && next === '"'){
+      cell += '"';
+      i++;
+    }else if(char === '"'){
+      inQuotes = !inQuotes;
+    }else if(char === "," && !inQuotes){
+      row.push(cell);
+      cell = "";
+    }else if(char === "\n" && !inQuotes){
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    }else{
+      cell += char;
+    }
   }
 
-  return data.filter(x => x.name && Number.isFinite(x.lat) && Number.isFinite(x.lng));
+  row.push(cell);
+  rows.push(row);
+
+  const header = rows[0].map(h => h.trim());
+  const dataRows = rows.slice(1);
+
+  const data = dataRows.map(cols=>{
+    const obj = {};
+    header.forEach((h,i)=>{
+      obj[h] = cols[i] || "";
+    });
+
+    return {
+      id: obj.id,
+      name: obj.name,
+      area: obj.area,
+      address: obj.address,
+      lat: Number(obj.lat),
+      lng: Number(obj.lng),
+      episode: obj.episode || "",
+      menu: obj.menu || "",
+      tags: String(obj.tags || "").split("|").filter(Boolean)
+    };
+  });
+
+  return data.filter(x =>
+    x.id &&
+    x.name &&
+    x.area &&
+    x.address &&
+    Number.isFinite(x.lat) &&
+    Number.isFinite(x.lng)
+  );
 }
 
 function buildAreas(){
-  const select=document.getElementById("areaMode");
-  const areas=[...new Set(stores.map(x=>x.area).filter(Boolean))].sort();
+  const select = document.getElementById("areaMode");
+  const areas = [...new Set(stores.map(x=>x.area).filter(Boolean))].sort();
 
-  select.innerHTML='<option value="all">全体</option>';
+  select.innerHTML = '<option value="all">全体</option>';
 
-  areas.forEach(a=>{
-    const opt=document.createElement("option");
-    opt.value=a;
-    opt.textContent=a;
+  areas.forEach(area=>{
+    const opt = document.createElement("option");
+    opt.value = area;
+    opt.textContent = area;
     select.appendChild(opt);
   });
 }
 
 function applySearch(){
-  const area=document.getElementById("areaMode").value;
-  const kw=document.getElementById("keyword").value.toLowerCase();
+  const area = document.getElementById("areaMode").value;
+  const kw = document.getElementById("keyword").value.toLowerCase();
 
-  const results=stores.filter(s=>{
-    const text=[
+  const results = stores.filter(s=>{
+    const text = [
       s.name,
       s.area,
       s.address,
       s.episode,
       s.menu,
-      (s.tags||[]).join(" ")
+      (s.tags || []).join(" ")
     ].join(" ").toLowerCase();
 
-    return (area==="all" || s.area===area) && (!kw || text.includes(kw));
+    return (area === "all" || s.area === area) && (!kw || text.includes(kw));
   });
 
-  filteredStores=results.slice(0,MAX_INITIAL_DISPLAY);
+  filteredStores = results.slice(0,MAX_INITIAL_DISPLAY);
 
   renderResults();
   renderMarkers();
@@ -237,22 +251,22 @@ function applySearch(){
 }
 
 function renderResults(){
-  const box=document.getElementById("resultsBox");
+  const box = document.getElementById("resultsBox");
 
   if(!filteredStores.length){
-    box.innerHTML="該当なし";
+    box.innerHTML = "該当なし";
     return;
   }
 
-  box.innerHTML=filteredStores.map((s,i)=>`
+  box.innerHTML = filteredStores.map((s,i)=>`
     <div class="shop">
-      <h3>${i+1}. ${s.name}</h3>
-      <p>${s.address}</p>
+      <h3>${i+1}. ${escapeHtml(s.name)}</h3>
+      <p>${escapeHtml(s.address)}</p>
       <p>
-        <span class="episode">${s.episode || "登場回未設定"}</span>
-        <span class="menu">${s.menu || "料理未設定"}</span>
-        <span class="tag">${s.area}</span>
-        ${(s.tags||[]).map(t=>`<span class="tag">${t}</span>`).join("")}
+        <span class="episode">${escapeHtml(s.episode || "登場回未設定")}</span>
+        <span class="menu">${escapeHtml(s.menu || "料理未設定")}</span>
+        <span class="tag">${escapeHtml(s.area)}</span>
+        ${(s.tags||[]).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join("")}
       </p>
       <div class="btns">
         <button class="secondary" onclick="focusStore('${s.id}')">地図</button>
@@ -264,28 +278,28 @@ function renderResults(){
 
 function renderMarkers(){
   markers.forEach(m=>m.remove());
-  markers=[];
+  markers = [];
 
   filteredStores.forEach(s=>{
-    const marker=L.marker([s.lat,s.lng]).addTo(map);
-    marker.storeId=s.id;
-    marker.bindPopup(`<b>${s.name}</b><br>${s.menu || ""}<br>${s.episode || ""}`);
+    const marker = L.marker([s.lat,s.lng]).addTo(map);
+    marker.storeId = s.id;
+    marker.bindPopup(`<b>${escapeHtml(s.name)}</b><br>${escapeHtml(s.menu || "")}<br>${escapeHtml(s.episode || "")}`);
     markers.push(marker);
   });
 }
 
 function focusStore(id){
-  const s=stores.find(x=>x.id===id);
+  const s = stores.find(x=>x.id===id);
   if(!s) return;
 
   map.setView([s.lat,s.lng],16);
 
-  const m=markers.find(x=>x.storeId===id);
-  if(m) m.openPopup();
+  const marker = markers.find(x=>x.storeId===id);
+  if(marker) marker.openPopup();
 }
 
 function openGoogle(id){
-  const s=stores.find(x=>x.id===id);
+  const s = stores.find(x=>x.id===id);
   if(!s) return;
 
   window.open(
@@ -296,16 +310,24 @@ function openGoogle(id){
 }
 
 function applyCsv(){
-  stores=parseCsv(document.getElementById("csvInput").value);
+  const csvText = document.getElementById("csvInput").value;
+  const csvData = parseCsv(csvText);
+
+  if(!csvData.length){
+    alert("CSVを読み込めません。1行目を id,name,area,address,lat,lng,episode,menu,tags にしてください。");
+    return;
+  }
+
+  stores = csvData;
   buildAreas();
   applySearch();
   showResults();
 }
 
 function exportCsv(){
-  const header="id,name,area,address,lat,lng,episode,menu,tags";
+  const header = "id,name,area,address,lat,lng,episode,menu,tags";
 
-  const csv=stores.map(s=>[
+  const csv = stores.map(s=>[
     s.id,
     s.name,
     s.area,
@@ -314,29 +336,42 @@ function exportCsv(){
     s.lng,
     s.episode,
     s.menu,
-    (s.tags||[]).join("|")
+    (s.tags || []).join("|")
   ].map(csvEscape).join(",")).join("\n");
 
-  document.getElementById("csvInput").value=header+"\n"+csv;
-  document.getElementById("jsonBox").value=JSON.stringify(stores,null,2);
+  document.getElementById("csvInput").value = header + "\n" + csv;
+  document.getElementById("jsonBox").value = JSON.stringify(stores,null,2);
 }
 
 function resetStores(){
-  localStorage.removeItem(STORAGE_KEY);
-  stores=DEFAULT_STORES;
+  stores = DEFAULT_STORES;
   buildAreas();
   applySearch();
 }
 
 function showData(){
-  document.getElementById("dataBox").style.display="block";
-  document.getElementById("resultsBox").style.display="none";
+  document.getElementById("dataBox").style.display = "block";
+  document.getElementById("resultsBox").style.display = "none";
   exportCsv();
 }
 
 function showResults(){
-  document.getElementById("dataBox").style.display="none";
-  document.getElementById("resultsBox").style.display="grid";
+  document.getElementById("dataBox").style.display = "none";
+  document.getElementById("resultsBox").style.display = "grid";
+}
+
+function csvEscape(v){
+  v = String(v ?? "");
+  return /[",\n]/.test(v) ? '"' + v.replaceAll('"','""') + '"' : v;
+}
+
+function escapeHtml(str){
+  return String(str ?? "")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;")
+    .replaceAll("'","&#039;");
 }
 
 window.addEventListener("load",init);
@@ -354,5 +389,6 @@ window.addEventListener("load",init);
 
 <script defer src="/_vercel/speed-insights/script.js"></script>
 <script defer src="/_vercel/insights/script.js"></script>
+
 </body>
 </html>
