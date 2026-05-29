@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>孤独のグルメ登場店DB</title>
+
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8398161859137802" crossorigin="anonymous"></script>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101010;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:30px 16px;text-align:center;background:linear-gradient(135deg,#3f2a1d,#8b5e34,#d6a85f);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+header h1{margin:0;font-size:30px}
+header p{margin:8px 0 0;color:#fff3d6;font-weight:700}
+.wrap{max-width:1200px;margin:auto;padding:16px}
+.grid{display:grid;grid-template-columns:390px 1fr;gap:16px}
+.panel{background:#1b1b1b;border-radius:20px;padding:16px;border:1px solid rgba(255,255,255,.12)}
+label{display:block;margin:10px 0 6px;font-weight:800;color:#f6d58b}
+input,select,textarea{width:100%;padding:12px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:#0b0b0b;color:#fff}
+button{border:0;border-radius:14px;padding:11px 14px;background:#b7791f;color:#fff;font-weight:800;cursor:pointer}
+button.secondary{background:#555}
+button.danger{background:#b91c1c}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#map{height:640px;border-radius:20px;background:#222}
+.results{display:grid;gap:10px;max-height:570px;overflow:auto;margin-top:12px}
+.shop{background:#0b0b0b;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:13px}
+.shop h3{margin:0 0 6px;color:#f6d58b}
+.tag,.episode,.menu{display:inline-block;padding:4px 8px;border-radius:999px;font-size:12px;margin:2px}
+.tag{background:#3f3f46}
+.episode{background:#7c3f00}
+.menu{background:#92400e;font-weight:800}
+.small{font-size:13px;color:#d4d4d8;line-height:1.65}
+#dataBox{display:none}
+textarea{min-height:210px;font-family:Consolas,monospace}
+@media(max-width:900px){.grid{grid-template-columns:1fr}#map{height:430px}}
+</style>
+</head>
+
+<body>
+<header>
+<h1>孤独のグルメ登場店DB</h1>
+<p>ドラマに登場した飲食店・料理・エリアを地図で探せるDB</p>
+</header>
+
+<main class="wrap">
+<div class="grid">
+
+<section class="panel">
+<label>エリア</label>
+<select id="areaMode"></select>
+
+<label>検索</label>
+<input id="keyword" placeholder="例：清瀬 中華 焼肉 生姜焼き Season1">
+
+<div class="btns">
+<button onclick="applySearch()">検索</button>
+<button class="secondary" onclick="showData()">CSV</button>
+<button class="secondary" onclick="showResults()">結果</button>
+<button class="danger" onclick="resetStores()">初期化</button>
+</div>
+
+<p id="status" class="small"></p>
+
+<div id="resultsBox" class="results"></div>
+
+<div id="dataBox">
+<p class="small">
+CSV形式：<br>
+id,name,area,address,lat,lng,episode,menu,tags
+</p>
+<textarea id="csvInput"></textarea>
+<div class="btns">
+<button onclick="applyCsv()">CSV反映</button>
+<button class="secondary" onclick="exportCsv()">CSV出力</button>
+</div>
+<textarea id="jsonBox"></textarea>
+</div>
+</section>
+
+<section class="panel">
+<div id="map"></div>
+</section>
+
+</div>
+</main>
+
+<script>
+const STORAGE_KEY = "kodoku_gourmet_db_v1";
+
+/* Googleスプレッドシートを公開CSVにしたURLをここに入れる */
+const CSV_URL = "";
+
+const MAX_INITIAL_DISPLAY = 150;
+
+const DEFAULT_STORES = [
+{id:"kodoku_001",name:"つちや食堂",area:"清瀬",address:"東京都清瀬市松山1丁目",lat:35.7722,lng:139.5194,episode:"Season1 第1話風",menu:"焼き鳥・定食",tags:["サンプル","食堂","定食","清瀬"]},
+{id:"kodoku_002",name:"中華料理 楊 2号店",area:"池袋",address:"東京都豊島区西池袋3丁目",lat:35.7322,lng:139.7065,episode:"Season1 池袋回風",menu:"汁なし担々麺",tags:["サンプル","中華","担々麺","池袋"]},
+{id:"kodoku_003",name:"キッチン友",area:"白楽",address:"神奈川県横浜市神奈川区六角橋1丁目",lat:35.4892,lng:139.6278,episode:"Season2 白楽回風",menu:"スペシャル友風焼き",tags:["サンプル","洋食","定食","白楽"]}
+];
+
+let stores=[],filteredStores=[],map,markers=[];
+
+async function init(){
+  stores = await loadStores();
+  map = L.map("map").setView([35.681236,139.767125],11);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{
+    maxZoom:19,
+    attribution:"&copy; OpenStreetMap contributors"
+  }).addTo(map);
+
+  document.getElementById("areaMode").addEventListener("change",applySearch);
+  document.getElementById("keyword").addEventListener("input",applySearch);
+
+  buildAreas();
+  applySearch();
+}
+
+async function loadStores(){
+  try{
+    if(CSV_URL){
+      const res = await fetch(CSV_URL);
+      const text = await res.text();
+      const csvData = parseCsv(text);
+      if(csvData.length) return csvData;
+    }
+  }catch(e){
+    console.error(e);
+  }
+  return DEFAULT_STORES;
+}
+
+function splitCsvLine(line){
+  const out=[];
+  let cur="";
+  let q=false;
+
+  for(let i=0;i<line.length;i++){
+    const c=line[i];
+
+    if(c === '"' && line[i+1] === '"'){
+      cur += '"';
+      i++;
+      continue;
+    }
+
+    if(c === '"'){
+      q = !q;
+      continue;
+    }
+
+    if(c === "," && !q){
+      out.push(cur);
+      cur="";
+      continue;
+    }
+
+    cur += c;
+  }
+
+  out.push(cur);
+  return out;
+}
+
+function csvEscape(v){
+  v = String(v ?? "");
+  return /[",\n]/.test(v) ? '"' + v.replaceAll('"','""') + '"' : v;
+}
+
+function parseCsv(text){
+  const lines = text.trim().split(/\r?\n/);
+  if(lines.length < 2) return [];
+
+  const data=[];
+
+  for(let i=1;i<lines.length;i++){
+    const row = splitCsvLine(lines[i]);
+    if(row.length < 6) continue;
+
+    data.push({
+      id:row[0],
+      name:row[1],
+      area:row[2],
+      address:row[3],
+      lat:Number(row[4]),
+      lng:Number(row[5]),
+      episode:row[6] || "",
+      menu:row[7] || "",
+      tags:(row[8] || "").split("|").filter(Boolean)
+    });
+  }
+
+  return data.filter(x => x.name && Number.isFinite(x.lat) && Number.isFinite(x.lng));
+}
+
+function buildAreas(){
+  const select=document.getElementById("areaMode");
+  const areas=[...new Set(stores.map(x=>x.area).filter(Boolean))].sort();
+
+  select.innerHTML='<option value="all">全体</option>';
+
+  areas.forEach(a=>{
+    const opt=document.createElement("option");
+    opt.value=a;
+    opt.textContent=a;
+    select.appendChild(opt);
+  });
+}
+
+function applySearch(){
+  const area=document.getElementById("areaMode").value;
+  const kw=document.getElementById("keyword").value.toLowerCase();
+
+  const results=stores.filter(s=>{
+    const text=[
+      s.name,
+      s.area,
+      s.address,
+      s.episode,
+      s.menu,
+      (s.tags||[]).join(" ")
+    ].join(" ").toLowerCase();
+
+    return (area==="all" || s.area===area) && (!kw || text.includes(kw));
+  });
+
+  filteredStores=results.slice(0,MAX_INITIAL_DISPLAY);
+
+  renderResults();
+  renderMarkers();
+
+  document.getElementById("status").textContent =
+    filteredStores.length + "件表示 / 該当" + results.length + "件";
+}
+
+function renderResults(){
+  const box=document.getElementById("resultsBox");
+
+  if(!filteredStores.length){
+    box.innerHTML="該当なし";
+    return;
+  }
+
+  box.innerHTML=filteredStores.map((s,i)=>`
+    <div class="shop">
+      <h3>${i+1}. ${s.name}</h3>
+      <p>${s.address}</p>
+      <p>
+        <span class="episode">${s.episode || "登場回未設定"}</span>
+        <span class="menu">${s.menu || "料理未設定"}</span>
+        <span class="tag">${s.area}</span>
+        ${(s.tags||[]).map(t=>`<span class="tag">${t}</span>`).join("")}
+      </p>
+      <div class="btns">
+        <button class="secondary" onclick="focusStore('${s.id}')">地図</button>
+        <button onclick="openGoogle('${s.id}')">GoogleMap</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderMarkers(){
+  markers.forEach(m=>m.remove());
+  markers=[];
+
+  filteredStores.forEach(s=>{
+    const marker=L.marker([s.lat,s.lng]).addTo(map);
+    marker.storeId=s.id;
+    marker.bindPopup(`<b>${s.name}</b><br>${s.menu || ""}<br>${s.episode || ""}`);
+    markers.push(marker);
+  });
+}
+
+function focusStore(id){
+  const s=stores.find(x=>x.id===id);
+  if(!s) return;
+
+  map.setView([s.lat,s.lng],16);
+
+  const m=markers.find(x=>x.storeId===id);
+  if(m) m.openPopup();
+}
+
+function openGoogle(id){
+  const s=stores.find(x=>x.id===id);
+  if(!s) return;
+
+  window.open(
+    "https://www.google.com/maps/search/?api=1&query=" +
+    encodeURIComponent(s.name + " " + s.address),
+    "_blank"
+  );
+}
+
+function applyCsv(){
+  stores=parseCsv(document.getElementById("csvInput").value);
+  buildAreas();
+  applySearch();
+  showResults();
+}
+
+function exportCsv(){
+  const header="id,name,area,address,lat,lng,episode,menu,tags";
+
+  const csv=stores.map(s=>[
+    s.id,
+    s.name,
+    s.area,
+    s.address,
+    s.lat,
+    s.lng,
+    s.episode,
+    s.menu,
+    (s.tags||[]).join("|")
+  ].map(csvEscape).join(",")).join("\n");
+
+  document.getElementById("csvInput").value=header+"\n"+csv;
+  document.getElementById("jsonBox").value=JSON.stringify(stores,null,2);
+}
+
+function resetStores(){
+  localStorage.removeItem(STORAGE_KEY);
+  stores=DEFAULT_STORES;
+  buildAreas();
+  applySearch();
+}
+
+function showData(){
+  document.getElementById("dataBox").style.display="block";
+  document.getElementById("resultsBox").style.display="none";
+  exportCsv();
+}
+
+function showResults(){
+  document.getElementById("dataBox").style.display="none";
+  document.getElementById("resultsBox").style.display="grid";
+}
+
+window.addEventListener("load",init);
+</script>
+
+<div style="max-width:1200px;margin:30px auto;padding:0 16px;">
+<ins class="adsbygoogle"
+     style="display:block"
+     data-ad-client="ca-pub-8398161859137802"
+     data-ad-slot="5599163841"
+     data-ad-format="auto"
+     data-full-width-responsive="true"></ins>
+<script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+</div>
+
+<script defer src="/_vercel/speed-insights/script.js"></script>
+<script defer src="/_vercel/insights/script.js"></script>
+</body>
+</html>
