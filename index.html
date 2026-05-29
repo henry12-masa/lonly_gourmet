@@ -196,7 +196,10 @@ function parseCsv(text){
       lng: Number(obj.lng),
       episode: obj.episode || "",
       menu: obj.menu || "",
-      tags: String(obj.tags || "").split("|").filter(Boolean)
+      tags: String(obj.tags || "")
+  .split(",")
+  .map(x=>x.trim())
+  .filter(Boolean)
     };
   });
 
@@ -391,4 +394,4 @@ window.addEventListener("load",init);
 <script defer src="/_vercel/insights/script.js"></script>
 
 </body>
-</html>
+</html>     
